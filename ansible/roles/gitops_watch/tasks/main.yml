@@ -14,6 +14,11 @@
   ansible.builtin.template: { src: config.json.j2, dest: "{{ gitops_watch_dir }}/config.json", mode: "0600" }
   register: config
 
+- name: Silent notification channel (POST /alertmanager/silent)
+  when: (gitops_watch_config.silent | default({})).channel is defined
+  ansible.builtin.command: timeout 15 termux-notification-channel {{ gitops_watch_config.silent.channel }} "Alerts (silent)"
+  changed_when: false
+
 - name: Started at boot (Termux:Boot)
   ansible.builtin.copy:
     dest: "{{ ansible_env.HOME }}/.termux/boot/30-gitops-watch"

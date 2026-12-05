@@ -8,6 +8,9 @@ gitops_watch_job_id: 30
 gitops_watch_config:
   port: 9195
   interval: 30
+  # POST /alertmanager/silent: silent Termux notifications, around the clock (a prod Alertmanager's notify.routes),
+  # on this channel (created below by the role; Android settings → Termux:API → this channel: silent, once)
+  silent: { channel: alerts-silent }
   quiet: "21-8"
   tz_offset_hours: 9
   repeat_hours: 12

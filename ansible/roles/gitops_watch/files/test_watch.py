@@ -188,6 +188,27 @@ class Watch(unittest.TestCase):
         self.assertEqual(run(f, 2), [])
         self.assertEqual(f.spoken, [])
 
+    def test_silent_notifications_day_and_night(self):
+        for hour in (14, 23):    # no quiet hours: shown at night too, never spoken
+            f = watcher(at(hour))
+            shown = []
+            f.w.show = shown.append
+            fp = {"alertname": "ExperimentPaused", "severity": "page", "namespace": "hosts-prod"}
+            f.w.silent({"alerts": [{"status": "firing", "fingerprint": "abc", "labels": fp,
+                                    "annotations": {"summary": "run paused"}}]})
+            f.w.silent({"alerts": [{"status": "resolved", "fingerprint": "abc", "labels": fp, "annotations": {}}]})
+            self.assertEqual([n["title"] for n in shown], ["告警 ExperimentPaused (page)", "已恢复 ExperimentPaused (page)"])
+            self.assertEqual(shown[0]["content"], "run paused")
+            self.assertEqual(shown[0]["id"], shown[1]["id"])          # the resolved one replaces it
+            self.assertLess(shown[0]["id"], 2 ** 31)
+            self.assertEqual(shown[0]["group"], "alerts-hosts-prod")
+            self.assertEqual((f.spoken, f.notified), ([], []))
+
+    def test_silent_survives_a_failing_notification(self):
+        f = watcher(at(14))
+        f.w.show = lambda n: (_ for _ in ()).throw(OSError("no termux-api"))
+        self.assertEqual(f.w.silent({"alerts": [{"status": "firing", "labels": {"alertname": "A"}}]}), [])
+
     def test_unknown_heartbeat_is_refused(self):
         f = watcher(at(10))
         self.assertFalse(f.w.beat("nope"))
