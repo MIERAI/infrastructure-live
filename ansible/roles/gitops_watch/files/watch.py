@@ -22,8 +22,13 @@ certificate expiry), JSON {"name", "group", "state": "down"|"up", "text"}: annou
 quiet hours, the morning summary, the fallback to the other speaker / a notification — on the machine that
 `notify.via[group]` names; nothing while the check `notify.depends[group]` is down (that machine is unreachable: one
 sentence, not one per endpoint). An "up" whose "down" was never announced is not announced either.
+POST /alertmanager/silent: an Alertmanager webhook whose alerts become silent Termux notifications on this phone,
+around the clock (no speaker, no quiet hours): one notification per alert (its fingerprint), replaced by the
+resolved one. Config `silent.channel`: a notification channel (termux-notification-channel, created by the role;
+set it to silent once in Android's settings if it makes a sound).
 """
 import datetime
+import hashlib
 import json
 import os
 import socket
@@ -47,11 +52,12 @@ def in_quiet(hour, quiet):
 
 
 class Watcher:
-    def __init__(self, cfg, now=time.time, probe=None, speak=None, notify=None):
+    def __init__(self, cfg, now=time.time, probe=None, speak=None, notify=None, show=None):
         self.cfg, self.now = cfg, now
         self.probe = probe or self._probe
         self.speak = speak or self._speak
         self.notify = notify or self._notify
+        self.show = show or self._show
         self.tz = datetime.timezone(datetime.timedelta(hours=cfg.get("tz_offset_hours", 9)))
         self.lock = threading.Lock()
         start = now()
@@ -94,6 +100,15 @@ class Watcher:
 
     def _notify(self, text):
         subprocess.run(["termux-notification", "--title", "gitops watch", "--content", text], timeout=15, check=False)
+
+    def _show(self, n):
+        """A silent notification: n = {id, group, title, content}."""
+        cmd = ["termux-notification", "--id", str(n["id"]), "--group", n["group"], "--title", n["title"],
+               "--content", n["content"], "--priority", "low", "--alert-once"]
+        ch = (self.cfg.get("silent") or {}).get("channel")
+        if ch:
+            cmd += ["--channel", ch]
+        subprocess.run(cmd, timeout=15, check=False)
 
     def say(self, text, via):
         speakers = self.cfg["speakers"]
@@ -241,6 +256,27 @@ class Watcher:
                 said.append(t)
         return said
 
+    # ── Alertmanager webhook (POST /alertmanager/silent): silent notifications, around the clock ─────────────────
+    def silent(self, payload):
+        """Alertmanager webhook payload → one silent notification per alert; the resolved one replaces it."""
+        shown = []
+        for a in payload.get("alerts") or []:
+            lab, ann = a.get("labels") or {}, a.get("annotations") or {}
+            key = str(a.get("fingerprint") or json.dumps(lab, sort_keys=True))
+            firing = a.get("status") == "firing"
+            name = lab.get("alertname", "?")
+            n = {"id": int(hashlib.sha1(key.encode()).hexdigest()[:7], 16),   # stable, fits a Java int
+                 "group": "alerts-" + str(lab.get("namespace") or "none"),
+                 "title": f"{'告警' if firing else '已恢复'} {name}" + (f" ({lab['severity']})" if lab.get("severity") else ""),
+                 "content": str(ann.get("summary") or ann.get("description") or lab.get("namespace") or name)[:500]}
+            try:
+                self.show(n)
+                log(event="silent", id=n["id"], title=n["title"])
+                shown.append(n)
+            except Exception as e:   # noqa: BLE001
+                log(event="silent-failed", error=str(e)[:200])
+        return shown
+
     def status(self):
         with self.lock:
             return {i: {"up": s["up"], "since": s["since"], "last_ok": s["last_ok"]} for i, s in self.state.items()}
@@ -264,6 +300,18 @@ def serve(w, port):
                     return
                 log(event="notify", **{k: str(v)[:200] for k, v in ev.items()})
                 threading.Thread(target=w.event, args=(ev,), daemon=True).start()   # speaking takes seconds
+                self.send_response(202)
+                self.end_headers()
+                return
+            if self.path == "/alertmanager/silent":
+                try:
+                    payload = json.loads(body or b"{}")
+                except ValueError:
+                    self.send_response(400)
+                    self.end_headers()
+                    return
+                log(event="alertmanager-silent", alerts=len(payload.get("alerts") or []), status=str(payload.get("status")))
+                threading.Thread(target=w.silent, args=(payload,), daemon=True).start()
                 self.send_response(202)
                 self.end_headers()
                 return
