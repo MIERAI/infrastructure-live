@@ -220,6 +220,42 @@ resource "kubernetes_secret_v1" "phone_traces" { # services' OTLP exporters → 
   data = { token = var.secrets.phone_auth.traces_write }
 }
 
+# ── slo-platform notify secrets (platform.yaml notify: secretKey → a key here): Alertmanager mounts this Secret at
+# /etc/alertmanager/secrets/alertmanager-notify/<key> as soon as a receiver reads one (the product's bootstrap makes
+# the same Secret). Created whenever the secrets file has notify: (empty map = an empty Secret).
+resource "kubernetes_secret_v1" "alertmanager_notify" {
+  count = nonsensitive(try(var.secrets.notify, null) != null) ? 1 : 0
+  metadata {
+    name      = "alertmanager-notify"
+    namespace = kubernetes_namespace_v1.ns["monitoring"].metadata[0].name
+  }
+  data = var.secrets.notify
+}
+
+# ── slo-platform targets outside the cluster whose address is not in the instance (app.yaml targets without address):
+# the EndpointSlice that ties the target's Service to the machine. Not Argo CD's: prune never removes it.
+resource "kubernetes_endpoint_slice_v1" "external_target" {
+  for_each = nonsensitive(toset(keys(coalesce(try(var.secrets.external_targets, null), {}))))
+  metadata {
+    name      = var.secrets.external_targets[each.key].service
+    namespace = var.secrets.external_targets[each.key].namespace
+    labels = {
+      "kubernetes.io/service-name"             = var.secrets.external_targets[each.key].service
+      "endpointslice.kubernetes.io/managed-by" = "infrastructure-live"
+    }
+  }
+  address_type = "IPv4"
+  endpoint {
+    addresses = [var.secrets.external_targets[each.key].address]
+  }
+  port {
+    name         = "metrics"
+    port         = tostring(var.secrets.external_targets[each.key].port)
+    protocol     = "TCP"
+    app_protocol = "http" # required by the provider
+  }
+}
+
 # ── slo-platform as a private repository (private = true; the public product needs none): token for Argo CD + lab ─
 resource "kubernetes_secret_v1" "slo_platform_repo" {
   count = var.slo_platform == null ? 0 : (var.slo_platform.private ? 1 : 0)
