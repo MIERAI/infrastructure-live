@@ -11,6 +11,13 @@ variable "secrets" {
     delivery_board = optional(object({ github_token = string, promote_token = optional(string) }))
     # the phone's auth proxy (~/authproxy): Bearer tokens per signal; grafana_read where Grafana runs (laptop)
     phone_auth = optional(object({ metrics_write = string, logs_write = string, traces_write = string, grafana_read = optional(string) }))
+    # slo-platform notify: receiver secrets by key (platform.yaml notify.*.secretKey), e.g. webhook URLs that hold an
+    # address → Secret monitoring/alertmanager-notify, one key each. Needed before a receiver that reads one is synced
+    notify = optional(map(string))
+    # slo-platform app.yaml targets without `address`: their EndpointSlices (the address stays out of the public
+    # instance). key = any name; namespace = <app>-<env> (Argo CD creates it: apply after the application synced),
+    # service = the target's name, port = its port, address = IPv4
+    external_targets = optional(map(object({ namespace = string, service = string, port = number, address = string })))
   })
 }
 variable "phone_traces_namespaces" {
