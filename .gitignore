@@ -38,3 +38,5 @@ terraform.rc
 
 # 本地生成的密钥(scripts/secrets.sh)
 .secrets/
+__pycache__/
+*.pyc
